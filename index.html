@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>作物水分平衡 Crop Water Balance</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0f1f16;color:#eaf5ec}
+header{padding:22px 18px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,40px)}h1 span{color:#8fd694;font-size:.55em;display:block;letter-spacing:.12em}
+.sub{color:#b9d6be;line-height:1.6}.wrap{max-width:1100px;margin:auto;padding:14px;display:grid;grid-template-columns:320px 1fr;gap:16px}
+@media(max-width:760px){.wrap{grid-template-columns:1fr}}
+.card{background:#17301f;border:1px solid #2b5335;border-radius:16px;padding:16px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+label{display:block;margin:12px 0 4px;font-size:14px;color:#cfe8d2}input[type=range]{width:100%;accent-color:#57c46a}select,button{width:100%;padding:10px;border-radius:10px;border:1px solid #3a6b45;background:#0f2a18;color:#fff}
+button{background:#2e8b47;font-weight:700;cursor:pointer;margin-top:12px}button:hover{background:#37a653}
+.val{float:right;color:#ffe28a;font-variant-numeric:tabular-nums}canvas{width:100%;height:300px;background:#0b1a10;border-radius:12px;display:block}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}.stat{background:#0f2a18;border-radius:12px;padding:12px}.stat b{display:block;font-size:22px;color:#ffe28a}.stat span{font-size:12px;color:#a9c8ae}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px;border-bottom:1px solid #2b5335;text-align:right}td:first-child,th:first-child{text-align:left}
+footer{max-width:1100px;margin:auto;padding:10px 18px 28px;color:#93b198;font-size:13px;line-height:1.7}.tag{display:inline-block;background:#5a4a12;color:#ffe28a;border-radius:999px;padding:2px 9px;font-size:12px}
+</style></head><body>
+<header><h1>💧 作物水分平衡 <span>CROP WATER BALANCE · FAO-56</span></h1>
+<p class="sub">以 FAO-56 Penman–Monteith 計算參考蒸散 ET₀，乘上隨生育期變化的作物係數 Kc，驅動每日土壤水桶模型（總可利用水 TAW、易可利用水 RAW、水分脅迫係數 Ks），再以灌溉門檻搜尋在「產量損失 vs 用水量」之間找最佳排程。 <span class="tag">參數為示意值</span></p></header>
+<div class="wrap">
+<section class="card"><h2>控制</h2>
+<label>作物（Kc 曲線示意）</label><select id="crop"><option value="maize">玉米 Maize</option><option value="rice">水稻 Rice</option><option value="tomato">番茄 Tomato</option><option value="wheat">小麥 Wheat</option></select>
+<label>平均氣溫 °C <span class="val" id="v-temp"></span></label><input type="range" id="temp" min="10" max="38" step="0.5" value="26">
+<label>相對濕度 % <span class="val" id="v-rh"></span></label><input type="range" id="rh" min="20" max="95" step="1" value="65">
+<label>風速 u₂ m/s <span class="val" id="v-wind"></span></label><input type="range" id="wind" min="0.3" max="6" step="0.1" value="2">
+<label>太陽輻射 Rs MJ/m²/日 <span class="val" id="v-rs"></span></label><input type="range" id="rs" min="5" max="32" step="0.5" value="20">
+<label>季初土壤含水（TAW %） <span class="val" id="v-soil"></span></label><input type="range" id="soil" min="20" max="100" step="5" value="80">
+<label>降雨頻率（每 N 天一場） <span class="val" id="v-rainf"></span></label><input type="range" id="rainf" min="2" max="20" step="1" value="7">
+<label>單場雨量 mm <span class="val" id="v-rain"></span></label><input type="range" id="rain" min="0" max="60" step="2" value="18">
+<label>灌溉觸發門檻（RAW 倍數） <span class="val" id="v-thr"></span></label><input type="range" id="thr" min="0.3" max="2.2" step="0.05" value="1">
+<label>單次灌溉量 mm <span class="val" id="v-depth"></span></label><input type="range" id="depth" min="5" max="60" step="5" value="30">
+<button id="optBtn">🔍 最佳化灌溉排程</button>
+<p id="optOut" style="line-height:1.6;color:#ffe28a"></p></section>
+<section>
+<div class="card"><h2>每日土壤水分虧缺 Dr 與 ET</h2><canvas id="chart" width="720" height="300"></canvas>
+<div class="stats">
+<div class="stat"><b id="s-et0">–</b><span>ET₀ mm/日</span></div>
+<div class="stat"><b id="s-etc">–</b><span>季總 ETc 需求 mm</span></div>
+<div class="stat"><b id="s-eta">–</b><span>季總實際 ETa mm</span></div>
+<div class="stat"><b id="s-irr">–</b><span>灌溉總量 mm（次數）</span></div>
+<div class="stat"><b id="s-yield">–</b><span>相對產量 Ya/Ym</span></div>
+<div class="stat"><b id="s-stress">–</b><span>水分脅迫天數</span></div>
+</div></div>
+<div class="card" style="margin-top:16px"><h2>排程權衡（門檻掃描）</h2><div style="overflow:auto"><table><thead><tr><th>門檻×RAW</th><th>灌溉 mm</th><th>次數</th><th>相對產量</th><th>產量/用水</th></tr></thead><tbody id="tbody"></tbody></table></div>
+<p class="sub">Ky 產量反應因子（示意）：Ya/Ym = 1 − Ky·(1 − ETa/ETm)。門檻越小灌得越勤、產量高但用水多；最佳化以「產量 − λ·用水」評分（λ 可由結果判讀）。</p></div>
+</section></div>
+<footer>免責聲明：非營利教育用途，模型為教學示意，參數為示意值，非農業專業建議。實際灌溉決策請依當地氣象站、土壤檢測與專業農藝師意見。方法參考 FAO Irrigation and Drainage Paper No. 56 的公開公式形式。</footer>
+<script>
+"use strict";
+// ---------- FAO-56 core ----------
+function saturationVaporPressure(T){return 0.6108*Math.exp(17.27*T/(T+237.3));} // kPa
+function slopeDelta(T){var e=saturationVaporPressure(T);return 4098*e/Math.pow(T+237.3,2);} // kPa/°C
+function psychrometricConstant(altitudeM){var P=101.3*Math.pow((293-0.0065*(altitudeM||0))/293,5.26);return 0.000665*P;}
+// ET0: T °C, rh %, u2 m/s, Rs MJ/m2/day. Rn approximated: Rns=(1-0.23)Rs, Rnl estimated from T & ea (FAO-56 form, Rs/Rso capped).
+function et0(o){
+  var T=o.temp, rh=Math.min(100,Math.max(0,o.rh)), u2=Math.max(0,o.wind), Rs=Math.max(0,o.rs);
+  var es=saturationVaporPressure(T), ea=es*rh/100, delta=slopeDelta(T), gamma=psychrometricConstant(o.altitude||0);
+  var Rns=0.77*Rs;
+  var sigma=4.903e-9, Tk=T+273.16;
+  var Rso=Math.max(1,(0.75+2e-5*(o.altitude||0))*Math.max(Rs/0.75,1)); // clear-sky proxy (示意)
+  var ratio=Math.min(1,Rs/Math.max(Rso,0.1));
+  var Rnl=sigma*Math.pow(Tk,4)*(0.34-0.14*Math.sqrt(Math.max(ea,0)))*(1.35*ratio-0.35);
+  var Rn=Rns-Math.max(0,Rnl), G=0;
+  var num=0.408*delta*(Rn-G)+gamma*(900/(T+273))*u2*Math.max(0,es-ea);
+  var den=delta+gamma*(1+0.34*u2);
+  return Math.max(0,num/den);
+}
+var CROPS={
+  maize:{name:"玉米",kcIni:0.30,kcMid:1.20,kcEnd:0.35,stages:[20,35,40,30],ky:1.25,p:0.55,rootM:1.2},
+  rice:{name:"水稻",kcIni:1.05,kcMid:1.20,kcEnd:0.90,stages:[30,30,60,30],ky:1.0,p:0.20,rootM:0.6},
+  tomato:{name:"番茄",kcIni:0.60,kcMid:1.15,kcEnd:0.80,stages:[30,40,45,30],ky:1.05,p:0.40,rootM:1.0},
+  wheat:{name:"小麥",kcIni:0.30,kcMid:1.15,kcEnd:0.25,stages:[20,30,60,30],ky:1.05,p:0.55,rootM:1.2}
+};
+function kcAtDay(crop,day){
+  var s=crop.stages,ini=s[0],dev=s[1],mid=s[2],late=s[3];
+  if(day<ini)return crop.kcIni;
+  if(day<ini+dev)return crop.kcIni+(crop.kcMid-crop.kcIni)*(day-ini)/dev;
+  if(day<ini+dev+mid)return crop.kcMid;
+  if(day<ini+dev+mid+late)return crop.kcMid+(crop.kcEnd-crop.kcMid)*(day-ini-dev-mid)/late;
+  return crop.kcEnd;
+}
+function seasonLength(crop){return crop.stages.reduce(function(a,b){return a+b;},0);}
+// Daily bucket model. opts: crop key/obj, weather {temp,rh,wind,rs}, rainEvery, rainMm, threshold (×RAW), depth mm, soilPct, tawMm (override)
+function simulateSeason(opts){
+  var crop=typeof opts.crop==="string"?CROPS[opts.crop]:opts.crop;
+  var days=seasonLength(crop);
+  var taw=opts.tawMm||Math.round(140*crop.rootM); // 示意: 140 mm/m available water
+  var raw=crop.p*taw;
+  var Dr=taw*(1-(opts.soilPct==null?80:opts.soilPct)/100); // depletion mm
+  var daily=[],totETc=0,totETa=0,totIrr=0,irrCount=0,stressDays=0,totRain=0,drainage=0;
+  for(var d=0;d<days;d++){
+    // gentle seasonal weather wiggle (deterministic, 示意)
+    var w={temp:opts.weather.temp+2.5*Math.sin(d/days*Math.PI),rh:opts.weather.rh,wind:opts.weather.wind,rs:opts.weather.rs*(0.9+0.2*Math.sin(d*0.7))};
+    var e0=et0(w), kc=kcAtDay(crop,d), etc=kc*e0;
+    var rain=(opts.rainEvery>0 && d>0 && d%opts.rainEvery===0)?opts.rainMm:0;
+    var irr=0;
+    if(Dr>=opts.threshold*raw && opts.depth>0){irr=Math.min(opts.depth,Dr);irrCount++;}
+    // Ks: 1 until RAW, then linear to 0 at TAW (FAO-56)
+    var ks=Dr<=raw?1:Math.max(0,(taw-Dr)/((1-crop.p)*taw));
+    var eta=ks*etc;
+    if(ks<0.999)stressDays++;
+    Dr=Dr-rain-irr+eta;
+    if(Dr<0){drainage+=-Dr;Dr=0;}
+    if(Dr>taw)Dr=taw;
+    totETc+=etc;totETa+=eta;totIrr+=irr;totRain+=rain;
+    daily.push({day:d,et0:e0,kc:kc,etc:etc,eta:eta,ks:ks,dr:Dr,rain:rain,irr:irr});
+  }
+  var relYield=Math.max(0,Math.min(1,1-crop.ky*(1-(totETc>0?totETa/totETc:1))));
+  return{daily:daily,taw:taw,raw:raw,totETc:totETc,totETa:totETa,totIrr:totIrr,irrCount:irrCount,totRain:totRain,drainage:drainage,stressDays:stressDays,relYield:relYield,days:days};
+}
+function optimize(opts,lambda){
+  lambda=lambda==null?0.0012:lambda; // yield fraction valued per mm
+  var rows=[],best=null;
+  for(var thr=0.3;thr<=2.201;thr+=0.1){
+    var r=simulateSeason(Object.assign({},opts,{threshold:Math.round(thr*100)/100}));
+    var row={threshold:Math.round(thr*100)/100,totIrr:r.totIrr,irrCount:r.irrCount,relYield:r.relYield,score:r.relYield-lambda*r.totIrr,waterProductivity:r.totIrr>0?r.relYield/r.totIrr:Infinity};
+    rows.push(row); if(!best||row.score>best.score)best=row;
+  }
+  return{rows:rows,best:best,lambda:lambda};
+}
+// ---------- UI ----------
+var state={result:null,opt:null};
+function $(id){return document.getElementById(id);}
+function readOpts(){return{crop:$("crop").value,weather:{temp:+$("temp").value,rh:+$("rh").value,wind:+$("wind").value,rs:+$("rs").value},soilPct:+$("soil").value,rainEvery:+$("rainf").value,rainMm:+$("rain").value,threshold:+$("thr").value,depth:+$("depth").value};}
+function draw(r){
+  var c=$("chart"); if(!c)return; var ctx=null; try{ctx=c.getContext("2d");}catch(e){}
+  if(!ctx)return;
+  var W=c.width,H=c.height;ctx.clearRect(0,0,W,H);
+  var maxDr=r.taw*1.05;
+  ctx.strokeStyle="#e05555";ctx.setLineDash([5,4]);ctx.beginPath();var yRaw=H-20-(r.raw/maxDr)*(H-40);ctx.moveTo(30,yRaw);ctx.lineTo(W-10,yRaw);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#e05555";ctx.font="12px sans-serif";ctx.fillText("RAW",32,yRaw-4);
+  ctx.strokeStyle="#57c46a";ctx.lineWidth=2;ctx.beginPath();
+  r.daily.forEach(function(d,i){var x=30+i/(r.days-1)*(W-40),y=H-20-(d.dr/maxDr)*(H-40);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.stroke();ctx.lineWidth=1;
+  r.daily.forEach(function(d,i){var x=30+i/(r.days-1)*(W-40);
+    if(d.irr>0){ctx.fillStyle="#4db2ff";ctx.fillRect(x-1,H-20-d.irr*1.2,2,d.irr*1.2);}
+    if(d.rain>0){ctx.fillStyle="#9be7ff";ctx.fillRect(x-1,10,2,d.rain*1.2);}});
+  ctx.fillStyle="#cfe8d2";ctx.fillText("綠線=虧缺 Dr（mm） 藍柱=灌溉 淺藍=降雨",32,22);
+}
+function render(){
+  ["temp","rh","wind","rs","soil","rainf","rain","thr","depth"].forEach(function(id){var el=$("v-"+id);if(el)el.textContent=$(id).value;});
+  var opts=readOpts(),r=simulateSeason(opts);state.result=r;state.opts=opts;
+  $("s-et0").textContent=et0(opts.weather).toFixed(2);
+  $("s-etc").textContent=r.totETc.toFixed(0);$("s-eta").textContent=r.totETa.toFixed(0);
+  $("s-irr").textContent=r.totIrr.toFixed(0)+"（"+r.irrCount+"）";
+  $("s-yield").textContent=(r.relYield*100).toFixed(1)+"%";$("s-stress").textContent=r.stressDays;
+  var opt=optimize(opts);state.opt=opt;
+  $("tbody").innerHTML=opt.rows.filter(function(_,i){return i%2===0;}).map(function(x){
+    return "<tr"+(x===opt.best?' style="color:#ffe28a;font-weight:700"':"")+"><td>"+x.threshold.toFixed(2)+"</td><td>"+x.totIrr.toFixed(0)+"</td><td>"+x.irrCount+"</td><td>"+(x.relYield*100).toFixed(1)+"%</td><td>"+(isFinite(x.waterProductivity)?(x.waterProductivity*1000).toFixed(2):"∞")+"</td></tr>";}).join("");
+  draw(r);
+}
+["crop","temp","rh","wind","rs","soil","rainf","rain","thr","depth"].forEach(function(id){var el=$(id);if(el)el.addEventListener("input",render);if(el)el.addEventListener("change",render);});
+var ob=$("optBtn");if(ob)ob.addEventListener("click",function(){var o=optimize(readOpts());$("thr").value=o.best.threshold;render();
+  $("optOut").textContent="建議門檻 "+o.best.threshold.toFixed(2)+"×RAW：灌溉 "+o.best.totIrr.toFixed(0)+" mm／"+o.best.irrCount+" 次，相對產量 "+(o.best.relYield*100).toFixed(1)+"%。";});
+render();
+window.__app={saturationVaporPressure:saturationVaporPressure,slopeDelta:slopeDelta,psychrometricConstant:psychrometricConstant,et0:et0,kcAtDay:kcAtDay,seasonLength:seasonLength,simulateSeason:simulateSeason,optimize:optimize,CROPS:CROPS,state:state};
+</script></body></html>
